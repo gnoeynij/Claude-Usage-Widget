@@ -23,6 +23,7 @@ import {
   type PaceSample,
 } from "../utils/project";
 import { isSameWindow } from "../utils/notifyWindow";
+import { recomputeTotals } from "../utils/costHistory";
 import { t } from "../i18n";
 
 export type Mode = "mini" | "normal" | "detail";
@@ -267,7 +268,7 @@ const [store, setStore] = createStore<StoreShape>({
   syncing: false,
   syncError: null,
   errorCode: null,
-  version: "2.5.6",
+  version: "2.5.7",
   tickMinute: 0,
   tickSecond: 0,
   lifetimeCost: 0,
@@ -1188,43 +1189,23 @@ export function setMode(mode: Mode) {
 /** 2 = each API call counted once (message.id + requestId dedup). Before it,
  *  every JSONL copy of a call was summed — ~4x high in practice.
  *  3 = Sonnet 5.5 cache reads at $0.10 (were priced at Sonnet 5's $0.20).
+ *  4 = Fable 5.2 / Opus 5.6 / Sonnet 5.6 rates (were priced as the `-5` models).
  *  Bump this whenever a calculation or pricing fix *lowers* past costs:
  *  costHistory only max-merges, so a downward correction never lands without
  *  the recompute. */
-const COST_CALC_VERSION = 3;
+const COST_CALC_VERSION = 4;
 
 /** One-time rebuild after a cost-calculation fix. costHistory max-merges and
  *  lifetimeCost never decreases, so without this the inflated totals built by
- *  the old calculation would stay forever. Days still on disk are replaced with
- *  the recomputed values; days whose JSONL is gone can't be recomputed and are
- *  kept as they were. `detail` must come from a countedUntilMs = 0 aggregate so
- *  new_cost_since is the full on-disk total. */
+ *  the old calculation would stay forever. Entries whose JSONL is (partly) gone
+ *  can't be recomputed and are kept as they were — see recomputeTotals.
+ *  `detail` must come from a countedUntilMs = 0 aggregate. */
 function recomputeCostTotals(detail: DetailPayload) {
-  const onDisk = new Set(detail.daily.map((d) => d.date));
-  const dayCost = (fams: Record<string, CostHistoryEntry>) =>
-    Object.values(fams).reduce((sum, f) => sum + f.cost, 0);
-  const hist: CostHistory = {};
-  let offDisk = 0;
-  let oldOnDisk = 0;
-  for (const [date, fams] of Object.entries(store.costHistory)) {
-    if (onDisk.has(date)) {
-      oldOnDisk += dayCost(fams);
-    } else {
-      hist[date] = fams;
-      offDisk += dayCost(fams);
-    }
-  }
-  for (const day of detail.daily) {
-    const fams: Record<string, CostHistoryEntry> = {};
-    for (const f of day.families) fams[f.family] = { tokens: f.tokens, cost: f.cost };
-    hist[day.date] = fams;
-  }
-  // Second term keeps lifetime cost from before costHistory existed (cleaned
-  // days with no history entry); the max guards the case where history ran
-  // ahead of lifetime under the old max-merge.
-  const lifetime = Math.max(
-    offDisk + detail.new_cost_since,
-    store.lifetimeCost - oldOnDisk + detail.new_cost_since,
+  const { history: hist, lifetime } = recomputeTotals(
+    store.costHistory,
+    store.lifetimeCost,
+    detail.daily,
+    store.costCalcVersion >= 2,
   );
   setStore("costHistory", hist);
   setStore("lifetimeCost", lifetime);

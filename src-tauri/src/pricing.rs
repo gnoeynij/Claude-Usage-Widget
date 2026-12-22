@@ -13,7 +13,7 @@ pub struct Pricing {
 
 /// USD per million tokens.
 /// Official Anthropic pricing: https://platform.claude.com/docs/en/about-claude/pricing
-/// (last verified 2026-10-28 against that page). When Anthropic ships
+/// (last verified 2026-12-22 against that page). When Anthropic ships
 /// a new model generation, add an entry below and re-verify the existing ones.
 pub static PRICING: Lazy<HashMap<&'static str, Pricing>> = Lazy::new(|| {
     let fable = Pricing {
@@ -36,9 +36,20 @@ pub static PRICING: Lazy<HashMap<&'static str, Pricing>> = Lazy::new(|| {
         cache_write_1h: 20.0,
         cache_read: 0.25,
     };
+    let fable_52 = Pricing {
+        // Fable 5.2 / Mythos 5.2. Cheaper than 5.1 in every category; cache
+        // reads stay at 0.025x base input. Without its own entry
+        // `claude-fable-5-2` prefix-matches `claude-fable-5` and prices cache
+        // reads 5x too high (every other category 1.25x too high).
+        input: 8.0,
+        output: 40.0,
+        cache_write_5m: 10.0,
+        cache_write_1h: 16.0,
+        cache_read: 0.2,
+    };
     let opus_5_5 = Pricing {
-        // Opus 5.5 (released 2026-09). Cheaper than Opus 5 in every category,
-        // and cache reads are 0.05x base input ($0.20) rather than the
+        // Opus 5.5 (released 2026-09) / 5.6 — same rates.
+        // Cheaper than Opus 5 in every category, and cache reads are 0.05x base input ($0.20) rather than the
         // universal 0.1x — the second family after Fable/Mythos 5.1 to break
         // that rule. The map entry is load-bearing: without it
         // `claude-opus-5-5` prefix-matches `claude-opus-5` and prices cache
@@ -87,7 +98,7 @@ pub static PRICING: Lazy<HashMap<&'static str, Pricing>> = Lazy::new(|| {
         cache_read: 0.2,
     };
     let sonnet_5_5 = Pricing {
-        // Sonnet 5.5 — Sonnet 5's rates except cache reads at 0.05x base
+        // Sonnet 5.5 / 5.6 — Sonnet 5's rates except cache reads at 0.05x base
         // input ($0.10), like Opus 5.5. Without its own tier it prefix-matches
         // `claude-sonnet-5` and prices cache reads 2x too high.
         input: 2.0,
@@ -123,6 +134,8 @@ pub static PRICING: Lazy<HashMap<&'static str, Pricing>> = Lazy::new(|| {
     let mut m = HashMap::new();
     m.insert("claude-fable-5", fable);
     m.insert("claude-fable-5-1", fable_51);
+    m.insert("claude-fable-5-2", fable_52);
+    m.insert("claude-opus-5-6", opus_5_5);
     m.insert("claude-opus-5-5", opus_5_5);
     // Opus 5 — `claude-opus-4` is NOT a prefix of `claude-opus-5`, so without
     // this entry resolve() returned None and every Opus 5 record counted $0
@@ -133,12 +146,14 @@ pub static PRICING: Lazy<HashMap<&'static str, Pricing>> = Lazy::new(|| {
     // Code JSONL, but priced here so it isn't silently counted as $0.
     m.insert("claude-mythos-5", fable);
     m.insert("claude-mythos-5-1", fable_51);
+    m.insert("claude-mythos-5-2", fable_52);
     m.insert("claude-opus-4-8", opus_current);
     m.insert("claude-opus-4-7", opus_current);
     m.insert("claude-opus-4-6", opus_current);
     m.insert("claude-opus-4-5", opus_current);
     m.insert("claude-opus-4-1", opus_legacy);
     m.insert("claude-opus-4", opus_legacy);
+    m.insert("claude-sonnet-5-6", sonnet_5_5);
     m.insert("claude-sonnet-5-5", sonnet_5_5);
     m.insert("claude-sonnet-5", sonnet_5);
     m.insert("claude-sonnet-4-6", sonnet);
@@ -215,17 +230,18 @@ const WEB_SEARCH_USD_PER_REQUEST: f64 = 0.01;
 /// per-request web search charge.
 const US_INFERENCE_MULTIPLIER: f64 = 1.1;
 
-/// Fast mode (`speed: "fast"`) reprices supported Opus models. Cache rates
+/// Fast mode (`speed: "fast"`) reprices supported models. Cache rates
 /// derive from the fast base input (5m=1.25x, 1h=2x) with the model's own
-/// cache-read multiplier — 0.1x everywhere except Opus 5.5, which is 0.05x
-/// like its standard tier. Official fast pricing (verified 2026-09-28):
-/// Opus 5.5 = $8/$40, Opus 5 / 4.8 = $10/$50. Opus 4.7 now rejects
+/// cache-read multiplier, same as its standard tier: 0.025x for Fable/Mythos
+/// 5.2, 0.05x for Opus 5.5 / 5.6, 0.1x for the rest. Official fast pricing
+/// (verified 2026-12-22): Fable/Mythos 5.2 = $16/$80, Opus 5.6 / 5.5 = $8/$40,
+/// Opus 5 / 4.8 = $10/$50. Opus 4.7 now rejects
 /// `speed:"fast"` outright so no new records can appear — its $30/$150 tier
 /// stays for historical JSONL. Opus 4.6 is dropped: the docs say those
 /// requests run at standard speed and are billed at standard rates, so they
 /// must fall through to `resolve()`.
-/// Fable/Sonnet/Haiku have no fast tier — `speed:"fast"` shouldn't appear for
-/// them, and resolve falls back to standard if it ever does.
+/// Older Fable, Sonnet and Haiku have no fast tier — `speed:"fast"` shouldn't
+/// appear for them, and resolve falls back to standard if it ever does.
 fn resolve_fast(model: &str) -> Option<Pricing> {
     let opus_5_48_fast = Pricing {
         input: 10.0,
@@ -233,6 +249,13 @@ fn resolve_fast(model: &str) -> Option<Pricing> {
         cache_write_5m: 12.5,
         cache_write_1h: 20.0,
         cache_read: 1.0,
+    };
+    let fable_52_fast = Pricing {
+        input: 16.0,
+        output: 80.0,
+        cache_write_5m: 20.0,
+        cache_write_1h: 32.0,
+        cache_read: 0.4,
     };
     let opus_55_fast = Pricing {
         input: 8.0,
@@ -255,6 +278,9 @@ fn resolve_fast(model: &str) -> Option<Pricing> {
     // specific ids must come first — `claude-opus-5-5` also matches the
     // `claude-opus-5` base under the boundary rule below.
     for (base, pricing) in [
+        ("claude-fable-5-2", fable_52_fast),
+        ("claude-mythos-5-2", fable_52_fast),
+        ("claude-opus-5-6", opus_55_fast),
         ("claude-opus-5-5", opus_55_fast),
         ("claude-opus-5", opus_5_48_fast),
         ("claude-opus-4-8", opus_5_48_fast),
@@ -303,13 +329,13 @@ pub struct UsageTokens {
     pub web_search_requests: u64,
     /// `inference_geo == "us"` → 1.1x on token costs.
     pub inference_geo_us: bool,
-    /// `speed == "fast"` → fast-mode pricing on supported Opus models.
+    /// `speed == "fast"` → fast-mode pricing on supported models.
     pub speed_fast: bool,
 }
 
 pub fn cost_usd(model: &str, u: &UsageTokens) -> f64 {
     // Fast mode reprices the model; fall back to standard pricing when the
-    // model has no fast tier (Fable/Sonnet/Haiku) so cost is never $0 just
+    // model has no fast tier (e.g. Sonnet/Haiku) so cost is never $0 just
     // because speed was "fast".
     let prompt = u.input + u.cache_creation_5m + u.cache_creation_1h + u.cache_read;
     let fast = if u.speed_fast { resolve_fast(model) } else { None };
@@ -494,6 +520,43 @@ mod tests {
         approx(fast("claude-opus-5-5", toks(0, 0, 0, 0, 1_000_000)), 0.4);
         // Opus 5 fast stays $10/$50.
         approx(fast("claude-opus-5", toks(1_000_000, 0, 0, 0, 0)), 10.0);
+    }
+
+    #[test]
+    fn fable_5_2_opus_5_6_sonnet_5_6_have_their_own_tiers() {
+        // Point releases prefix-match the older `-5` entry, so a missing entry
+        // is silently wrong rather than $0. Rates per the official table
+        // (2026-12-22): [input, output, 5m, 1h, cache read].
+        let rates = |id: &str, speed_fast: bool| {
+            const M: u64 = 1_000_000;
+            [
+                toks(M, 0, 0, 0, 0),
+                toks(0, M, 0, 0, 0),
+                toks(0, 0, M, 0, 0),
+                toks(0, 0, 0, M, 0),
+                toks(0, 0, 0, 0, M),
+            ]
+            .map(|u| cost_usd(id, &UsageTokens { speed_fast, ..u }))
+        };
+        let check = |id: &str, fast: bool, want: [f64; 5]| {
+            for (got, want) in rates(id, fast).into_iter().zip(want) {
+                approx(got, want);
+            }
+        };
+        // The third id is a date-suffix shape, not a specific release date.
+        for id in ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-2-20260101"] {
+            check(id, false, [8.0, 40.0, 10.0, 16.0, 0.2]);
+            check(id, true, [16.0, 80.0, 20.0, 32.0, 0.4]);
+        }
+        check("claude-opus-5-6", false, [4.0, 20.0, 5.0, 8.0, 0.2]);
+        check("claude-opus-5-6", true, [8.0, 40.0, 10.0, 16.0, 0.4]);
+        check("claude-sonnet-5-6", false, [2.0, 10.0, 2.5, 4.0, 0.1]);
+
+        // Older generations keep their own rates.
+        check("claude-fable-5", false, [10.0, 50.0, 12.5, 20.0, 1.0]);
+        check("claude-fable-5-1", false, [10.0, 50.0, 12.5, 20.0, 0.25]);
+        check("claude-opus-5", false, [5.0, 25.0, 6.25, 10.0, 0.5]);
+        check("claude-sonnet-5", false, [2.0, 10.0, 2.5, 4.0, 0.2]);
     }
 
     #[test]
